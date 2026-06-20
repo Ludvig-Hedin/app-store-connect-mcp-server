@@ -74,3 +74,5 @@ Thumbs.db
 # Authentication keys (IMPORTANT!)
 *.p8
 AuthKey_*.p8
+# macOS
+.DS_Store
