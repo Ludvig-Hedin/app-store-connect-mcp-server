@@ -28,7 +28,7 @@ end
 
 begin
   Spaceship::ConnectAPI.login(user, password, use_portal: false, use_tunes: true,
-                              tunes_team_id: args['teamId'], skip_select_team: true)
+                              tunes_team_id: args['teamId'], skip_select_team: args['teamId'].nil?)
 rescue StandardError => e
   if e.message =~ /2FA|two-factor|interactive mode/i || e.is_a?(Spaceship::InvalidUserCredentialsError)
     warn "NEEDS_LOGIN: #{e.class}: #{e.message}"
@@ -42,7 +42,7 @@ begin
   # Never guess the team: with several teams the caller must name one.
   teams = Spaceship::ConnectAPI.client.tunes_client.teams
   if args['teamId'].nil? && teams.size > 1
-    list = teams.map { |t| "#{t['contentProvider']['name']} (#{t['contentProvider']['contentProviderId']})" }.join(', ')
+    list = teams.map { |t| "#{t['name']} (#{t['providerId']})" }.join(', ')
     warn "NEEDS_TEAM: this Apple ID has several teams, pass teamId: #{list}"
     exit 4
   end
