@@ -19,6 +19,7 @@ export const WRITE_TOOLS: Record<string, string> = {
   add_build_to_beta_group: 'Give a beta group access to a build (testers get notified)',
   submit_build_for_beta_review: 'Submit a build to Apple beta review',
   create_beta_group: 'Create a TestFlight beta group',
+  create_app: 'Create a new app record in App Store Connect (the name is reserved on the App Store)',
 };
 
 const LOG_PATH = process.env.APP_STORE_CONNECT_AUDIT_LOG
