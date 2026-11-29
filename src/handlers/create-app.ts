@@ -21,7 +21,21 @@ export async function createApp(args: {
   platform?: 'IOS' | 'MAC_OS' | 'TV_OS' | 'VISION_OS'; version?: string; teamId?: string;
 }) {
   validateRequired(args, ['name', 'bundleId']);
-  const payload = { ...args, sku: args.sku || args.bundleId.replace(/[^A-Za-z0-9]/g, '').slice(0, 30) };
+  const platforms = ['IOS', 'MAC_OS', 'TV_OS', 'VISION_OS'];
+  const platform = args.platform ?? 'IOS';
+  if (!platforms.includes(platform)) throw new Error(`platform must be one of ${platforms.join(', ')}`);
+  if (String(args.name).length > 30) throw new Error('name must be at most 30 characters');
+  if (!/^[A-Za-z0-9.-]{1,155}$/.test(String(args.bundleId))) throw new Error('bundleId has invalid characters');
+  // Explicit allowlist: nothing else from the caller reaches the script.
+  const payload = {
+    name: String(args.name),
+    bundleId: String(args.bundleId),
+    sku: String(args.sku || args.bundleId.replace(/[^A-Za-z0-9]/g, '')).slice(0, 100),
+    primaryLocale: args.primaryLocale ? String(args.primaryLocale).slice(0, 10) : undefined,
+    platform,
+    version: args.version ? String(args.version).slice(0, 20) : undefined,
+    teamId: args.teamId ? String(args.teamId).slice(0, 40) : undefined,
+  };
   return new Promise((resolve, reject) => {
     execFile(rubyPath(), [script, JSON.stringify(payload)], { timeout: 180_000, env: { ...process.env, FASTLANE_SKIP_UPDATE_CHECK: '1', FASTLANE_HIDE_CHANGELOG: '1' } },
       (error, stdout, stderr) => {

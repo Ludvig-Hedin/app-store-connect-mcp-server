@@ -3,7 +3,7 @@
 # NEEDS_LOGIN, so the caller can ask the owner for a fresh 2FA code.
 #
 # Usage: ruby create-app.rb '<json>'
-#   json: { "user": "...", "name": "...", "bundleId": "...", "sku": "...",
+#   json: { "name": "...", "bundleId": "...", "sku": "...",
 #           "primaryLocale": "en-US", "platform": "IOS", "version": "1.0",
 #           "teamId": optional }
 require 'json'
@@ -15,7 +15,7 @@ require 'credentials_manager'
 
 args = JSON.parse(ARGV.fetch(0))
 id_file = File.join(Dir.home, '.appstoreconnect', 'apple-id')
-user = args['user'] || (File.exist?(id_file) ? File.read(id_file).strip : nil)
+user = File.exist?(id_file) ? File.read(id_file).strip : nil # always the owner's saved Apple ID
 if user.nil? || user.empty?
   warn 'NEEDS_LOGIN: no Apple ID saved yet'
   exit 3
