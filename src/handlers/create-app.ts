@@ -37,18 +37,26 @@ export async function createApp(args: {
     teamId: args.teamId ? String(args.teamId).slice(0, 40) : undefined,
   };
   return new Promise((resolve, reject) => {
-    execFile(rubyPath(), [script, JSON.stringify(payload)], { timeout: 180_000, env: { ...process.env, FASTLANE_SKIP_UPDATE_CHECK: '1', FASTLANE_HIDE_CHANGELOG: '1' } },
+    const child = execFile(rubyPath(), [script, JSON.stringify(payload)], { timeout: 180_000, env: { ...process.env, FASTLANE_SKIP_UPDATE_CHECK: '1', FASTLANE_HIDE_CHANGELOG: '1' } },
       (error, stdout, stderr) => {
         const lastJson = stdout.trim().split('\n').reverse().find(l => l.startsWith('{'));
         if (!error && lastJson) return resolve(JSON.parse(lastJson));
+        const team = stderr.split('\n').find(l => l.startsWith('NEEDS_TEAM:'));
+        if (team) {
+          return resolve({ ok: false, needsTeam: true, changed: false, detail: team.replace('NEEDS_TEAM: ', ''), next: 'Ask the owner which team the app belongs to, then retry with teamId.' });
+        }
         if (/NEEDS_LOGIN/.test(stderr) || (error as any)?.code === 3) {
           return resolve({
             ok: false, needsLogin: true, changed: false,
-            next: 'The Apple ID session is missing or expired. Ask the owner for their Apple ID (request_secret, file delivery) once, then run scripts/apple-login.rb <email-file> <password-file> and pass the 2FA code from their iPhone on stdin. Then retry.',
+            next: 'The Apple ID session is missing or expired. Ask the owner for their Apple ID (request_secret, file delivery) once, then run scripts/apple-login.rb <email-file> <password-file> with ASC_2FA_FILE set; when it prints the 6 digit code prompt, ask the owner for the code Apple shows on their Mac or iPhone and write it to that file. Then retry.',
           });
         }
-        reject(new Error((stderr || error?.message || 'create-app failed').split('\n').slice(-5).join(' ')));
+        const reason = stderr.split('\n').find(l => l.startsWith('ERROR:'))
+          || stderr.split('\n').find(l => l.trim() && !/^\s+from /.test(l))
+          || error?.message || 'create-app failed';
+        reject(new Error(reason.replace(/^ERROR: /, '')));
       });
+    child.stdin?.end();
   });
 }
 

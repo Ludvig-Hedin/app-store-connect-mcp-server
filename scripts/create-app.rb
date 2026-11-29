@@ -28,28 +28,44 @@ end
 
 begin
   Spaceship::ConnectAPI.login(user, password, use_portal: false, use_tunes: true,
-                              tunes_team_id: args['teamId'], skip_select_team: args['teamId'].nil?)
+                              tunes_team_id: args['teamId'], skip_select_team: true)
 rescue StandardError => e
-  if e.message =~ /2FA|two-factor|interactive|code/i || e.is_a?(Spaceship::InvalidUserCredentialsError)
+  if e.message =~ /2FA|two-factor|interactive mode/i || e.is_a?(Spaceship::InvalidUserCredentialsError)
     warn "NEEDS_LOGIN: #{e.class}: #{e.message}"
     exit 3
   end
+  warn "ERROR: #{e.class}: #{e.message}"
+  exit 1
+end
+
+begin
+  # Never guess the team: with several teams the caller must name one.
+  teams = Spaceship::ConnectAPI.client.tunes_client.teams
+  if args['teamId'].nil? && teams.size > 1
+    list = teams.map { |t| "#{t['contentProvider']['name']} (#{t['contentProvider']['contentProviderId']})" }.join(', ')
+    warn "NEEDS_TEAM: this Apple ID has several teams, pass teamId: #{list}"
+    exit 4
+  end
+
+  existing = Spaceship::ConnectAPI::App.find(args.fetch('bundleId'))
+  if existing
+    puts({ ok: true, alreadyExists: true, changed: false, appId: existing.id, name: existing.name, bundleId: existing.bundle_id }.to_json)
+    exit 0
+  end
+
+  resp = Spaceship::ConnectAPI::App.create(
+    name: args.fetch('name'),
+    version_string: args['version'] || '1.0',
+    sku: args.fetch('sku'),
+    primary_locale: args['primaryLocale'] || 'en-US',
+    bundle_id: args.fetch('bundleId'),
+    platforms: [args['platform'] || 'IOS']
+  )
+  app = (resp.respond_to?(:to_models) ? resp.to_models.first : nil) || Spaceship::ConnectAPI::App.find(args.fetch('bundleId'))
+  puts({ ok: true, created: true, changed: true, appId: app&.id, name: app&.name, bundleId: app&.bundle_id }.to_json)
+rescue SystemExit
   raise
+rescue StandardError => e
+  warn "ERROR: #{e.class}: #{e.message}"
+  exit 1
 end
-
-existing = Spaceship::ConnectAPI::App.find(args.fetch('bundleId'))
-if existing
-  puts({ ok: true, alreadyExists: true, appId: existing.id, name: existing.name, bundleId: existing.bundle_id }.to_json)
-  exit 0
-end
-
-app = Spaceship::ConnectAPI::App.create(
-  name: args.fetch('name'),
-  version_string: args['version'] || '1.0',
-  sku: args.fetch('sku'),
-  primary_locale: args['primaryLocale'] || 'en-US',
-  bundle_id: args.fetch('bundleId'),
-  platforms: [args['platform'] || 'IOS']
-)
-app ||= Spaceship::ConnectAPI::App.find(args.fetch('bundleId'))
-puts({ ok: true, created: true, appId: app&.id, name: app&.name, bundleId: app&.bundle_id }.to_json)

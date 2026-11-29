@@ -926,7 +926,7 @@ class AppStoreConnectServer {
       const { confirm, ...args } = rawArgs;
       try {
         const result: any = await this.dispatch(name, args);
-        audit(name, rawArgs, 'ok');
+        audit(name, rawArgs, result && result.ok === false ? 'error' : 'ok', result && result.ok === false ? JSON.stringify({ needsLogin: result.needsLogin, needsTeam: result.needsTeam }) : undefined);
         if (result && Array.isArray(result.content)) return result;
         if (result && 'toolResult' in result) return toText(result.toolResult);
         return toText(result);
