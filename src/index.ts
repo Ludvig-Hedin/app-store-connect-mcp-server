@@ -23,6 +23,7 @@ import {
   LocalizationHandlers 
 } from './handlers/index.js';
 import { BuildHandlers, buildTools } from './handlers/builds.js';
+import { createApp, createAppTool } from './handlers/create-app.js';
 import { withConfirmParam, previewIfUnconfirmed, audit } from './utils/safety.js';
 
 // Load environment variables
@@ -900,8 +901,8 @@ class AppStoreConnectServer {
 
     // Only include payment report tools if vendor number is configured
     const all = config.vendorNumber
-      ? [...baseTools, ...buildTools, ...paymentReportTools]
-      : [...baseTools, ...buildTools];
+      ? [...baseTools, ...buildTools, createAppTool, ...paymentReportTools]
+      : [...baseTools, ...buildTools, createAppTool];
     return all.map(withConfirmParam);
   }
 
@@ -955,6 +956,7 @@ class AppStoreConnectServer {
         };
         
         switch (name) {
+          case "create_app": return createApp(args as any);
           case "list_builds": return this.buildHandlers.listBuilds(args as any);
           case "get_build": return this.buildHandlers.getBuild(args as any);
           case "set_build_test_notes": return this.buildHandlers.setBuildTestNotes(args as any);

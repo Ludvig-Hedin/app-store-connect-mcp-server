@@ -1,0 +1,57 @@
+import { execFile } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { validateRequired } from '../utils/index.js';
+
+// Apple's official API cannot create app records. This runs a small fastlane
+// (Spaceship) script that uses the owner's saved Apple ID session instead.
+const here = path.dirname(fileURLToPath(import.meta.url));
+const script = path.resolve(here, '../../../scripts/create-app.rb');
+
+function rubyPath(): string {
+  if (process.env.APP_STORE_CONNECT_RUBY) return process.env.APP_STORE_CONNECT_RUBY;
+  const shim = path.join(os.homedir(), '.rbenv', 'shims', 'ruby');
+  return fs.existsSync(shim) ? shim : 'ruby';
+}
+
+export async function createApp(args: {
+  name: string; bundleId: string; sku?: string; primaryLocale?: string;
+  platform?: 'IOS' | 'MAC_OS' | 'TV_OS' | 'VISION_OS'; version?: string; teamId?: string;
+}) {
+  validateRequired(args, ['name', 'bundleId']);
+  const payload = { ...args, sku: args.sku || args.bundleId.replace(/[^A-Za-z0-9]/g, '').slice(0, 30) };
+  return new Promise((resolve, reject) => {
+    execFile(rubyPath(), [script, JSON.stringify(payload)], { timeout: 180_000, env: { ...process.env, FASTLANE_SKIP_UPDATE_CHECK: '1', FASTLANE_HIDE_CHANGELOG: '1' } },
+      (error, stdout, stderr) => {
+        const lastJson = stdout.trim().split('\n').reverse().find(l => l.startsWith('{'));
+        if (!error && lastJson) return resolve(JSON.parse(lastJson));
+        if (/NEEDS_LOGIN/.test(stderr) || (error as any)?.code === 3) {
+          return resolve({
+            ok: false, needsLogin: true, changed: false,
+            next: 'The Apple ID session is missing or expired. Ask the owner for their Apple ID (request_secret, file delivery) once, then run scripts/apple-login.rb <email-file> <password-file> and pass the 2FA code from their iPhone on stdin. Then retry.',
+          });
+        }
+        reject(new Error((stderr || error?.message || 'create-app failed').split('\n').slice(-5).join(' ')));
+      });
+  });
+}
+
+export const createAppTool = {
+  name: "create_app",
+  description: "Create a new app record in App Store Connect (name, bundle ID, SKU, language). Register the bundle ID first with create_bundle_id. Uses the owner's saved Apple ID session because Apple's API cannot create apps. If the app already exists for that bundle ID it is returned unchanged.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      name: { type: "string", description: "App Store name (must be unique on the App Store, max 30 chars)" },
+      bundleId: { type: "string", description: "Registered bundle ID, e.g. com.ludvighedin.myapp" },
+      sku: { type: "string", description: "Internal SKU (default: bundle ID without dots)" },
+      primaryLocale: { type: "string", description: "Primary language, default en-US (e.g. sv for Swedish)" },
+      platform: { type: "string", enum: ["IOS", "MAC_OS", "TV_OS", "VISION_OS"], description: "Default IOS" },
+      version: { type: "string", description: "First version string, default 1.0" },
+      teamId: { type: "string", description: "App Store Connect team (provider) ID, only if the Apple ID has several teams" },
+    },
+    required: ["name", "bundleId"],
+  },
+};

@@ -1,0 +1,55 @@
+# Create an App Store Connect app record with the saved Apple ID session.
+# Never prompts: if the session has expired it exits with code 3 and the message
+# NEEDS_LOGIN, so the caller can ask the owner for a fresh 2FA code.
+#
+# Usage: ruby create-app.rb '<json>'
+#   json: { "user": "...", "name": "...", "bundleId": "...", "sku": "...",
+#           "primaryLocale": "en-US", "platform": "IOS", "version": "1.0",
+#           "teamId": optional }
+require 'json'
+ENV['SPACESHIP_ONLY_ALLOW_INTERACTIVE_2FA'] = 'true'
+ENV['FASTLANE_IS_INTERACTIVE'] = 'false'
+ENV['FASTLANE_SKIP_UPDATE_CHECK'] = '1'
+require 'spaceship'
+require 'credentials_manager'
+
+args = JSON.parse(ARGV.fetch(0))
+id_file = File.join(Dir.home, '.appstoreconnect', 'apple-id')
+user = args['user'] || (File.exist?(id_file) ? File.read(id_file).strip : nil)
+if user.nil? || user.empty?
+  warn 'NEEDS_LOGIN: no Apple ID saved yet'
+  exit 3
+end
+password = CredentialsManager::AccountManager.new(user: user).password(ask_if_missing: false)
+if password.nil? || password.empty?
+  warn 'NEEDS_LOGIN: no saved Apple ID password'
+  exit 3
+end
+
+begin
+  Spaceship::ConnectAPI.login(user, password, use_portal: false, use_tunes: true,
+                              tunes_team_id: args['teamId'], skip_select_team: args['teamId'].nil?)
+rescue StandardError => e
+  if e.message =~ /2FA|two-factor|interactive|code/i || e.is_a?(Spaceship::InvalidUserCredentialsError)
+    warn "NEEDS_LOGIN: #{e.class}: #{e.message}"
+    exit 3
+  end
+  raise
+end
+
+existing = Spaceship::ConnectAPI::App.find(args.fetch('bundleId'))
+if existing
+  puts({ ok: true, alreadyExists: true, appId: existing.id, name: existing.name, bundleId: existing.bundle_id }.to_json)
+  exit 0
+end
+
+app = Spaceship::ConnectAPI::App.create(
+  name: args.fetch('name'),
+  version_string: args['version'] || '1.0',
+  sku: args.fetch('sku'),
+  primary_locale: args['primaryLocale'] || 'en-US',
+  bundle_id: args.fetch('bundleId'),
+  platforms: [args['platform'] || 'IOS']
+)
+app ||= Spaceship::ConnectAPI::App.find(args.fetch('bundleId'))
+puts({ ok: true, created: true, appId: app&.id, name: app&.name, bundleId: app&.bundle_id }.to_json)
