@@ -22,6 +22,8 @@ import {
   XcodeHandlers,
   LocalizationHandlers 
 } from './handlers/index.js';
+import { BuildHandlers, buildTools } from './handlers/builds.js';
+import { withConfirmParam, previewIfUnconfirmed, audit } from './utils/safety.js';
 
 // Load environment variables
 const config: AppStoreConnectConfig = {
@@ -42,6 +44,7 @@ class AppStoreConnectServer {
   private analyticsHandlers: AnalyticsHandlers;
   private xcodeHandlers: XcodeHandlers;
   private localizationHandlers: LocalizationHandlers;
+  private buildHandlers: BuildHandlers;
 
   constructor() {
     this.server = new Server({
@@ -62,6 +65,7 @@ class AppStoreConnectServer {
     this.analyticsHandlers = new AnalyticsHandlers(this.client, config);
     this.xcodeHandlers = new XcodeHandlers();
     this.localizationHandlers = new LocalizationHandlers(this.client);
+    this.buildHandlers = new BuildHandlers(this.client);
 
     this.setupHandlers();
   }
@@ -895,11 +899,10 @@ class AppStoreConnectServer {
     ];
 
     // Only include payment report tools if vendor number is configured
-    if (config.vendorNumber) {
-      return [...baseTools, ...paymentReportTools];
-    }
-
-    return baseTools;
+    const all = config.vendorNumber
+      ? [...baseTools, ...buildTools, ...paymentReportTools]
+      : [...baseTools, ...buildTools];
+    return all.map(withConfirmParam);
   }
 
   private setupHandlers(): void {
@@ -908,11 +911,39 @@ class AppStoreConnectServer {
       tools: this.buildToolsList()
     }));
 
-    // Handle tool calls
+    // Handle tool calls: preview unconfirmed writes, log confirmed ones, and
+    // always return MCP text content (legacy `toolResult` shows nothing in
+    // current clients).
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      const name = request.params.name;
+      const rawArgs = (request.params.arguments || {}) as Record<string, any>;
+      const toText = (data: any) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
+
+      const preview = previewIfUnconfirmed(name, rawArgs);
+      if (preview) return toText(preview);
+
+      const { confirm, ...args } = rawArgs;
       try {
-        const args = request.params.arguments || {};
-        
+        const result: any = await this.dispatch(name, args);
+        audit(name, rawArgs, 'ok');
+        if (result && Array.isArray(result.content)) return result;
+        if (result && 'toolResult' in result) return toText(result.toolResult);
+        return toText(result);
+      } catch (error) {
+        const detail = axios.isAxiosError(error)
+          ? (error.response?.data?.errors ?? []).map((e: any) => e.detail || e.title).join('; ') || error.message
+          : (error as Error)?.message;
+        audit(name, rawArgs, 'error', detail);
+        if (error instanceof McpError) throw error;
+        throw new McpError(ErrorCode.InternalError, `App Store Connect API error: ${detail}`);
+      }
+    });
+  }
+
+  private async dispatch(name: string, args: Record<string, any>): Promise<any> {
+    {
+
+
         // Helper to format responses
         const formatResponse = (data: any) => {
           return {
@@ -923,7 +954,15 @@ class AppStoreConnectServer {
           };
         };
         
-        switch (request.params.name) {
+        switch (name) {
+          case "list_builds": return this.buildHandlers.listBuilds(args as any);
+          case "get_build": return this.buildHandlers.getBuild(args as any);
+          case "set_build_test_notes": return this.buildHandlers.setBuildTestNotes(args as any);
+          case "set_build_encryption": return this.buildHandlers.setBuildEncryption(args as any);
+          case "add_build_to_beta_group": return this.buildHandlers.addBuildToBetaGroup(args as any);
+          case "submit_build_for_beta_review": return this.buildHandlers.submitBuildForBetaReview(args as any);
+          case "create_beta_group": return this.buildHandlers.createBetaGroup(args as any);
+
           // App Management
           case "list_apps":
             const appsData = await this.appHandlers.listApps(args as any);
@@ -1037,19 +1076,10 @@ class AppStoreConnectServer {
           default:
             throw new McpError(
               ErrorCode.MethodNotFound,
-              `Unknown tool: ${request.params.name}`
+              `Unknown tool: ${name}`
             );
         }
-      } catch (error) {
-        if (axios.isAxiosError(error)) {
-          throw new McpError(
-            ErrorCode.InternalError,
-            `App Store Connect API error: ${error.response?.data?.errors?.[0]?.detail ?? error.message}`
-          );
-        }
-        throw error;
-      }
-    });
+    }
   }
 
   async run(): Promise<void> {
